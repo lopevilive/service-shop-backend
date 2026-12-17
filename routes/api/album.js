@@ -666,6 +666,28 @@ router.post('/FetchViewRecord',
   }
 )
 
+// 日语文字转语音：不存 COS，直接返回 base64 音频，不需要鉴权
+router.post('/TtsJapaneseByTRTC',
+  async (req, res, next) => {
+    try {
+      const { text, options = {} } = req.body
+      if (!text || typeof text !== 'string') {
+        res.sendResult(null, CODE_PARAMS_ERR, '参数有误')
+        return
+      }
+      const toolsScript = require(path.join(process.cwd(), 'toolsScript/index.js'))
+      const data = await toolsScript.ttsJapaneseByTRTC(text, {
+        ...options,
+        voiceId: 'v-female-J3k7NxR2',
+        saveToCos: false,
+      })
+      res.sendResult(data, CODE_SUCC, 'succ')
+    } catch (e) {
+      res.sendResult(null, CODE_UNKNOWN, e.message || '语音合成失败')
+    }
+  }
+)
+
 
 
 

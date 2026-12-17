@@ -990,6 +990,8 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
     text = text.slice(0, 2000);
   }
 
+  // saveToCos 默认 true（保持原有逻辑）；传 false 时不存 COS，直接返回 base64
+  const { saveToCos = true, ...restOptions } = options
   const opt = {
     voiceId: 'v-female-R2s4N9qJ',
     model: 'flow_02_turbo',
@@ -997,29 +999,32 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
     speed: 1,
     volume: 1.0,
     pitch: 0,
-    ...options,
+    ...restOptions,
   };
 
-  // 文件名
-  const safeText = text
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(/[\/\\?*:|"<>]/g, '')
-    .trim()
-    .slice(0, 10) || `tts_ja_${Date.now()}`;
+  // 只有需要存 COS 时才生成文件名并做重名检查
+  let audioKey = ''
+  if (saveToCos) {
+    const safeText = text
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[\/\\?*:|"<>]/g, '')
+      .trim()
+      .slice(0, 10) || `tts_ja_${Date.now()}`;
 
-  const preKey = `badm/${safeText}`
-  // const preKey = `badm/${opt.voiceId}_${safeText}`
-  let counter = 2;
-  while (true) {
-    const exists = await new Promise(resolve => {
-      cosInstance.headObject({ Bucket: cfg.bucket, Region: cfg.region, Key: `${preKey}.mp3` },
-        err => resolve(!err));
-    });
-    if (!exists) break;
-    preKey = `${preKey}_counter`
-    counter++;
+    let preKey = `badm/${safeText}`
+    // const preKey = `badm/${opt.voiceId}_${safeText}`
+    let counter = 2;
+    while (true) {
+      const exists = await new Promise(resolve => {
+        cosInstance.headObject({ Bucket: cfg.bucket, Region: cfg.region, Key: `${preKey}.mp3` },
+          err => resolve(!err));
+      });
+      if (!exists) break;
+      preKey = `${preKey}_counter`
+      counter++;
+    }
+    audioKey = `${preKey}.mp3`
   }
-  const audioKey = `${preKey}.mp3`
 
   // 密钥
   const { SDKAppID } = util.getConfig('default.trtc');
@@ -1030,7 +1035,7 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
   if (!SDKAppID) throw new Error('缺少 TRTC SDKAppID');
 
   const preview = text.replace(/\s+/g, ' ').slice(0, 30);
-  console.log(`🎙️ [TRTC-JA] 合成中: "${preview}..." → ${audioKey}`);
+  console.log(`🎙️ [TRTC-JA] 合成中: "${preview}..." → ${saveToCos ? audioKey : '(直接返回，不保存 COS)'}`);
   console.log(`   🎯 模型: ${opt.model} | 音色: ${opt.voiceId} | 语速: ${opt.speed}`);
 
   // ---- 调用接口 ----
@@ -1061,25 +1066,38 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
   const audioBuffer = Buffer.from(response.Audio, 'base64');
   if (audioBuffer.length === 0) throw new Error('音频数据为空');
 
-  // ---- 上传 COS ----
-  await new Promise((resolve, reject) => {
-    cosInstance.putObject({
-      Bucket: cfg.bucket,
-      Region: cfg.region,
-      Key: audioKey,
-      Body: audioBuffer,
-      ContentType: 'audio/mpeg',     // ✅ 改：audio/wav → audio/mpeg
-    }, err => err ? reject(err) : resolve());
-  });
+  // ---- 需要存 COS 时上传 ----
+  if (saveToCos) {
+    await new Promise((resolve, reject) => {
+      cosInstance.putObject({
+        Bucket: cfg.bucket,
+        Region: cfg.region,
+        Key: audioKey,
+        Body: audioBuffer,
+        ContentType: 'audio/mpeg',     // ✅ 改：audio/wav → audio/mpeg
+      }, err => err ? reject(err) : resolve());
+    });
 
-  console.log(`✅ 已上传 COS: ${audioKey} (${(audioBuffer.length / 1024).toFixed(1)} KB)`);
+    console.log(`✅ 已上传 COS: ${audioKey} (${(audioBuffer.length / 1024).toFixed(1)} KB)`);
+
+    return {
+      audioKey,
+      audioUrl: `https://${cfg.bucket}.cos.${cfg.region}.myqcloud.com/${audioKey}`,
+      sizeBytes: audioBuffer.length,
+      voiceId: opt.voiceId,
+      model: opt.model,
+    };
+  }
+
+  // ---- 不存 COS，直接返回 base64 给前端 ----
+  console.log(`✅ 已生成音频（未上传 COS）: ${(audioBuffer.length / 1024).toFixed(1)} KB`);
 
   return {
-    audioKey,
-    audioUrl: `https://${cfg.bucket}.cos.${cfg.region}.myqcloud.com/${audioKey}`,
     sizeBytes: audioBuffer.length,
     voiceId: opt.voiceId,
     model: opt.model,
+    mimeType: 'audio/mpeg',
+    audioBase64: response.Audio,
   };
 };
 
@@ -1225,8 +1243,7 @@ const init = async () => {
     // <sub alias="田口真彩">タグチ・マヤ</sub>
     // <sub alias="田口">タグチ</sub>
 
-    // const ret = await this.ttsJapaneseByTRTC(`このラリーが終わった後、【ともか】は太ももの痛みを訴え、短時間のメディカルタイムアウトを要求しました。
-    //   処置を受けた後、再びコートに戻り、試合を続けます。`, {
+    // const ret = await this.ttsJapaneseByTRTC(`その後、台湾ペアは日本ペアの連続ミスを見逃さず、そのチャンスを生かして連続得点を重ねます！`, {
     //   language: 'ja',
     //   voiceId: 'v-female-J3k7NxR2'
     //   // voiceId: 'v-female-W6n8KxL5'
