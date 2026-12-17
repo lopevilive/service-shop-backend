@@ -948,8 +948,10 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
     const signature = signTC3(secretKey, date, service, stringToSign);
     const authorization = `TC3-HMAC-SHA256 Credential=${secretId}/${credentialScope}, SignedHeaders=content-type;host, Signature=${signature}`;
 
-    const res = await fetch(`https://${endpoint}`, {
-      method: 'POST',
+    // 不在文件顶部引入，避免污染
+    const axios = require('axios')
+
+    const res = await axios.post(`https://${endpoint}`, payload, {
       headers: {
         'Authorization': authorization,
         'Content-Type': 'application/json; charset=utf-8',
@@ -959,11 +961,14 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
         'X-TC-Region': region,
         'X-TC-Timestamp': timestamp.toString(),
       },
-      body: payload,
-    });
+      timeout: 60 * 1000,
+      validateStatus: () => true, // 非 2xx 也统一在这里处理
+      responseType: 'text',
+      transformResponse: [(data) => data], // 保留原始文本，自行 JSON.parse
+    })
 
-    const resText = await res.text();
-    if (!res.ok) {
+    const resText = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
+    if (res.status < 200 || res.status >= 300) {
       console.error('🚨 API 错误原始返回:', resText.slice(0, 500));
       throw new Error(`API 请求失败: ${res.status} ${resText.slice(0, 200)}`);
     }
