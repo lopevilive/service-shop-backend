@@ -990,6 +990,23 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
 
   // ---- 参数校验 ----
   if (!text) throw new Error('ttsJapaneseByTRTC: text 不能为空');
+
+  // 保留原始文本用于生成文件名
+  const originalText = text
+
+  // 特定人物名称转换（长词优先，避免短词先被替换）
+  const nameReplaceMap = {
+    '宫崎友花': '【みやざきともか】',
+    '宮崎友花': '【みやざきともか】',
+    '友花': '【ともか】',
+    '田口真彩': '【タグチ・マヤ】',
+    '田口': '【タグチ】',
+  }
+  const nameKeys = Object.keys(nameReplaceMap).sort((a, b) => b.length - a.length)
+  for (const key of nameKeys) {
+    text = text.split(key).join(nameReplaceMap[key])
+  }
+
   if (text.length > 2000) {
     console.warn(`⚠️ 文本 ${text.length} 字符，超过 2000 上限，自动截断`);
     text = text.slice(0, 2000);
@@ -1007,15 +1024,16 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
     ...restOptions,
   };
 
-  // 只有需要存 COS 时才生成文件名并做重名检查
+  // 根据原始文本前几个字生成文件名（参考原来的 COS 命名逻辑），过滤换行和非法字符
+  const safeText = originalText
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\/\\?*:|"<>]/g, '')
+    .trim()
+    .slice(0, 10) || `tts_ja_${Date.now()}`;
+
+  // 只有需要存 COS 时才做重名检查
   let audioKey = ''
   if (saveToCos) {
-    const safeText = text
-      .replace(/[\r\n\t]+/g, ' ')
-      .replace(/[\/\\?*:|"<>]/g, '')
-      .trim()
-      .slice(0, 10) || `tts_ja_${Date.now()}`;
-
     let preKey = `badm/${safeText}`
     // const preKey = `badm/${opt.voiceId}_${safeText}`
     let counter = 2;
@@ -1088,6 +1106,7 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
     return {
       audioKey,
       audioUrl: `https://${cfg.bucket}.cos.${cfg.region}.myqcloud.com/${audioKey}`,
+      fileName: path.basename(audioKey),
       sizeBytes: audioBuffer.length,
       voiceId: opt.voiceId,
       model: opt.model,
@@ -1098,6 +1117,7 @@ module.exports.ttsJapaneseByTRTC = async function (text, options = {}) {
   console.log(`✅ 已生成音频（未上传 COS）: ${(audioBuffer.length / 1024).toFixed(1)} KB`);
 
   return {
+    fileName: `${safeText}.mp3`,
     sizeBytes: audioBuffer.length,
     voiceId: opt.voiceId,
     model: opt.model,
